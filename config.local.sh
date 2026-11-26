@@ -43,7 +43,7 @@ export ENERGY_WEIGHT=5
 export STRESS_WEIGHT=0
 # SWA weights
 # I think energy 5 and forces 100 is better for swa
-export SWA=false
+export SWA=true
 export SWA_LR=0.0005
 export FORCES_SWA=100
 export ENERGY_SWA=5

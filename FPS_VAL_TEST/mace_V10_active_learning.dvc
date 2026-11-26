@@ -1,5 +1,6 @@
 outs:
-- md5: 9b0ebcdd633c13092a7a51e5b1801ae9.dir
-  nfiles: 1
+- md5: 7562e8458d63880dc75e293512ab61e9.dir
+  nfiles: 8
   hash: md5
   path: mace_V10_active_learning
+  size: 15727548

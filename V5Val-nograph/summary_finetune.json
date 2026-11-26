@@ -1,0 +1,75 @@
+{
+  "model": "mace_V5_active_learning_stagetwo.model",
+  "eval_xyz": "V5Val-nograph/eval_finetune.xyz",
+  "n_frames": 393,
+  "is_foundation": false,
+  "aligned": true,
+  "shift": {
+    "mode": "element",
+    "rank": 4,
+    "shift_eV": {
+      "H": -0.17921773011519043,
+      "C": 0.04506144323770206,
+      "O": 0.3231158157566484,
+      "F": 0.09512971350181541,
+      "S": 0.00500682702641134,
+      "Pt": -0.027505612662602014
+    }
+  },
+  "energy": {
+    "mae": 2.579111042580636,
+    "rmse": 3.7172237700789457,
+    "r2": 0.9999999999245046,
+    "units": "meV/atom (MAE, RMSE)",
+    "threshold_rmse": 10.0,
+    "pass": true
+  },
+  "forces": {
+    "mae": 56.392184503305614,
+    "rmse": 97.8017988146226,
+    "r2": 0.9760607750741944,
+    "units": "meV/A (MAE, RMSE)",
+    "threshold_rmse": 50.0,
+    "pass": false
+  },
+  "atomization_energy": null,
+  "usable": false,
+  "by_system_type": {
+    "Naf-Naf_Pt": {
+      "n": 87,
+      "energy_bias_mev_per_atom": -0.5191327272236332,
+      "energy_rmse_mev_per_atom": 1.1293566119425857,
+      "force_rmse_mev": 78.56531869635187
+    },
+    "Pt_water": {
+      "n": 42,
+      "energy_bias_mev_per_atom": -0.3819508744251315,
+      "energy_rmse_mev_per_atom": 4.431041200392356,
+      "force_rmse_mev": 94.37895314424166
+    },
+    "Pt_Nafion": {
+      "n": 184,
+      "energy_bias_mev_per_atom": -0.2888024173073419,
+      "energy_rmse_mev_per_atom": 4.672469251804034,
+      "force_rmse_mev": 110.31859769460033
+    },
+    "Bulk_wet_Pt": {
+      "n": 25,
+      "energy_bias_mev_per_atom": -2.9964271747519433,
+      "energy_rmse_mev_per_atom": 3.2678637304746028,
+      "force_rmse_mev": 66.62760622186144
+    },
+    "Naf-Naf": {
+      "n": 48,
+      "energy_bias_mev_per_atom": 0.8105603564564726,
+      "energy_rmse_mev_per_atom": 1.1019882079954806,
+      "force_rmse_mev": 89.52974776576708
+    },
+    "Pt_diss_Wet": {
+      "n": 7,
+      "energy_bias_mev_per_atom": 3.1643424217203835,
+      "energy_rmse_mev_per_atom": 4.666504763672368,
+      "force_rmse_mev": 57.09660655812831
+    }
+  }
+}

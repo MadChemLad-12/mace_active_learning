@@ -23,7 +23,7 @@ for model in "$MODELS"/*.model; do
     python analysis/analyse_eval_outputs.py --test_xyz "$TEST" \
       --model "$model" \
       --head Default --device cuda \
-      --outdir "$OUT/$name"
+      --outdir "$OUT/$name" --default_dtype float32
   fi
 done
 

@@ -1,0 +1,75 @@
+{
+  "model": "mace-omat-0-medium.model",
+  "eval_xyz": "omatVal-nograph/eval_foundation.xyz",
+  "n_frames": 393,
+  "is_foundation": true,
+  "aligned": true,
+  "shift": {
+    "mode": "element",
+    "rank": 4,
+    "shift_eV": {
+      "H": -12.376304033571136,
+      "C": -285.3060834133844,
+      "O": -429.7241056244968,
+      "F": -602.3128427615886,
+      "S": -31.700675934820413,
+      "Pt": -3265.030547660581
+    }
+  },
+  "energy": {
+    "mae": 3.312110184503428,
+    "rmse": 4.433102161936696,
+    "r2": 0.9999999998926261,
+    "units": "meV/atom (MAE, RMSE)",
+    "threshold_rmse": 10.0,
+    "pass": true
+  },
+  "forces": {
+    "mae": 106.83148237979862,
+    "rmse": 173.25961491519118,
+    "r2": 0.9248703977400898,
+    "units": "meV/A (MAE, RMSE)",
+    "threshold_rmse": 50.0,
+    "pass": false
+  },
+  "atomization_energy": null,
+  "usable": false,
+  "by_system_type": {
+    "Naf-Naf_Pt": {
+      "n": 87,
+      "energy_bias_mev_per_atom": -0.9674947501488841,
+      "energy_rmse_mev_per_atom": 1.1627674294131274,
+      "force_rmse_mev": 174.65391005708435
+    },
+    "Pt_water": {
+      "n": 42,
+      "energy_bias_mev_per_atom": -0.5196989598955172,
+      "energy_rmse_mev_per_atom": 2.8077218322893396,
+      "force_rmse_mev": 140.0040780091911
+    },
+    "Pt_Nafion": {
+      "n": 184,
+      "energy_bias_mev_per_atom": -0.3465213758830813,
+      "energy_rmse_mev_per_atom": 5.972654260454022,
+      "force_rmse_mev": 188.2009263868359
+    },
+    "Bulk_wet_Pt": {
+      "n": 25,
+      "energy_bias_mev_per_atom": -4.17167864081307,
+      "energy_rmse_mev_per_atom": 4.5365712592294,
+      "force_rmse_mev": 92.81055473566238
+    },
+    "Naf-Naf": {
+      "n": 48,
+      "energy_bias_mev_per_atom": 0.7454106936499727,
+      "energy_rmse_mev_per_atom": 1.0066448037497,
+      "force_rmse_mev": 170.8313089860945
+    },
+    "Pt_diss_Wet": {
+      "n": 7,
+      "energy_bias_mev_per_atom": -0.47061605956904323,
+      "energy_rmse_mev_per_atom": 4.5943417633131185,
+      "force_rmse_mev": 119.53112366756216
+    }
+  }
+}
