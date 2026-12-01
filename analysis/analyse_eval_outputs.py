@@ -68,6 +68,7 @@ def parse_args():
     p.add_argument("--energy_threshold", type=float, default=ENERGY_THRESHOLD_MEV, help="RMSE limit, meV/atom")
     p.add_argument("--force_threshold", type=float, default=FORCE_THRESHOLD_MEV, help="RMSE limit, meV/A")
     p.add_argument("--n_worst", type=int, default=10)
+    p.add_argument("--per_element", action="store_true", help="Compute per-element force metrics and energy attribution")
     args = p.parse_args()
 
     if args.eval_xyz and (args.model or args.test_xyz):
@@ -224,6 +225,88 @@ def align_energies(frames, dft_e, mace_e, mode, e0_target=None, e0_source=None):
         "mean_residual_after_e0_mev_per_atom": float(np.mean(resid_pa)),
     }
 
+def per_element_errors(frames, dft_e, mace_e_adj, dft_f, mace_f, scale=1000.0):
+    """Compute per-element force metrics and energy attribution/subset stats.
+
+    Parameters
+    ----------
+    frames : list[ase.Atoms]
+    dft_e, mace_e_adj : array-like of shape (n_frames,)
+        Reference and (optionally offset-aligned) MACE total energies in eV.
+    dft_f, mace_f : list of array-like of shape (n_atoms_i, 3)
+        Reference and MACE forces in eV/A.
+    scale : float
+        Multiplier from eV / (eV/A) to meV / (meV/A) (default: 1000.0).
+
+    Returns
+    -------
+    dict[str, dict]
+        Keyed by chemical symbol (e.g. "O", "Fe").
+    """
+    dft_e = np.asarray(dft_e, dtype=float)
+    mace_e_adj = np.asarray(mace_e_adj, dtype=float)
+    n_atoms = np.array([len(a) for a in frames], dtype=float)
+
+    # Collect atomic numbers, force components, and element counts per frame
+    all_zs = []
+    dft_f_chunks = []
+    mace_f_chunks = []
+    frame_elem_sets = []
+
+    zs_unique = sorted({int(z) for a in frames for z in a.get_atomic_numbers()})
+    counts = np.zeros((len(frames), len(zs_unique)), dtype=float)
+    z_to_col = {z: idx for idx, z in enumerate(zs_unique)}
+
+    for i, (atoms, df, mf) in enumerate(zip(frames, dft_f, mace_f)):
+        atomic_nums = atoms.get_atomic_numbers().astype(int)
+        df_arr = np.asarray(df, dtype=float)
+        mf_arr = np.asarray(mf, dtype=float)
+
+        all_zs.append(np.repeat(atomic_nums, 3))
+        dft_f_chunks.append(df_arr.ravel())
+        mace_f_chunks.append(mf_arr.ravel())
+        frame_elem_sets.append(set(atomic_nums.tolist()))
+
+        for z in atomic_nums:
+            counts[i, z_to_col[int(z)]] += 1.0
+
+    z_flat = np.concatenate(all_zs) if all_zs else np.array([], dtype=int)
+    df_flat = np.concatenate(dft_f_chunks) if dft_f_chunks else np.array([], dtype=float)
+    mf_flat = np.concatenate(mace_f_chunks) if mace_f_chunks else np.array([], dtype=float)
+
+    # Least-squares attribution of total energy residual (mace_e_adj - dft_e) to element counts
+    # Note: eV/atom attribution = least-squares coefficient on element count * 1000 (meV/atom)
+    e_err_total = mace_e_adj - dft_e  # eV (signed error, matching error_stats)
+    rank = int(np.linalg.matrix_rank(counts))
+    coef_ev, *_ = np.linalg.lstsq(counts, e_err_total, rcond=None)
+    e_err_pa_mev = (mace_e_adj - dft_e) / n_atoms * scale
+
+    results = {}
+    for col, z in enumerate(zs_unique):
+        sym = chemical_symbols[z]
+        mask_f = z_flat == z
+        f_stats = error_stats(df_flat[mask_f], mf_flat[mask_f], scale=scale)
+
+        # Frames containing at least one atom of element z
+        frame_mask = np.array([z in s for s in frame_elem_sets], dtype=bool)
+        sub_e_pa = e_err_pa_mev[frame_mask]
+        sub_e_rmse = float(np.sqrt(np.mean(sub_e_pa ** 2))) if len(sub_e_pa) else float("nan")
+        sub_e_bias = float(np.mean(sub_e_pa)) if len(sub_e_pa) else float("nan")
+
+        results[sym] = {
+            "atomic_number": z,
+            "n_atoms": int(np.sum(counts[:, col])),
+            "n_frames_containing": int(np.sum(frame_mask)),
+            "force_mae_mev_a": f_stats["mae"],
+            "force_rmse_mev_a": f_stats["rmse"],
+            "force_r2": f_stats["r2"],
+            "energy_attrib_mev_per_atom": float(coef_ev[col] * scale),
+            "energy_attrib_unique": bool(rank == len(zs_unique)),
+            "subset_energy_bias_mev_per_atom": sub_e_bias,
+            "subset_energy_rmse_mev_per_atom": sub_e_rmse,
+        }
+
+    return results
 
 def r2_score(y, yhat):
     ss_tot = np.sum((y - np.mean(y)) ** 2)
@@ -271,6 +354,113 @@ def scatter_plot(ref, pred, title_model, metric, units, err_units, outdir, tag, 
     ax.legend(loc="lower right")
     fig.tight_layout()
     fname = f"Scatter_{metric.lower().replace(' ', '_')}_{tag}.png"
+    fig.savefig(os.path.join(outdir, fname), dpi=300)
+    plt.close(fig)
+
+def per_element_force_boxplot(frames, dft_f, mace_f, title_model, outdir, tag,
+                              force_threshold=FORCE_THRESHOLD_MEV, scale=1000.0):
+    """Box-and-whisker plot of per-atom force RMSE (meV/A) grouped by element."""
+    by_elem_rmse = defaultdict(list)
+
+    for atoms, df, mf in zip(frames, dft_f, mace_f):
+        atomic_nums = atoms.get_atomic_numbers().astype(int)
+        err_vec = (np.asarray(mf, dtype=float) - np.asarray(df, dtype=float)) * scale
+        per_atom_rmse = np.sqrt(np.mean(err_vec ** 2, axis=1))  # shape (n_atoms,)
+
+        for z, val in zip(atomic_nums, per_atom_rmse):
+            by_elem_rmse[z].append(float(val))
+
+    if not by_elem_rmse:
+        return
+
+    zs_sorted = sorted(by_elem_rmse.keys())
+    labels = [f"{chemical_symbols[z]}\n(n={len(by_elem_rmse[z])})" for z in zs_sorted]
+    data = [by_elem_rmse[z] for z in zs_sorted]
+
+    fig, ax = plt.subplots(figsize=(max(6.5, 1.2 * len(zs_sorted)), 5))
+    bp = ax.boxplot(
+        data,
+        label=labels,
+        patch_artist=True,
+        showfliers=True,
+        flierprops=dict(marker="o", markersize=2.5, alpha=0.35, markeredgecolor="none"),
+        medianprops=dict(color="black", linewidth=1.5),
+    )
+
+    cmap = plt.get_cmap("tab10")
+    for idx, box in enumerate(bp["boxes"]):
+        box.set_facecolor(cmap(idx % 10))
+        box.set_alpha(0.65)
+
+    ax.axhline(force_threshold, color="red", linestyle="--", linewidth=1.2,
+               label=f"Threshold ({force_threshold:.0f} meV/A)")
+    ax.set_ylabel("Per-atom Force RMSE (meV/A)")
+    ax.set_xlabel("Element")
+    ax.set_title(f"{title_model} - Force RMSE Distribution by Element")
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+
+    fname = f"Boxplot_force_by_element_{tag}.png"
+    fig.savefig(os.path.join(outdir, fname), dpi=300)
+    plt.close(fig)
+
+
+def per_element_force_parity(frames, dft_f, mace_f, title_model, outdir, tag):
+    """Parity scatter plot of DFT vs MACE force components colored by element."""
+    by_elem_ref = defaultdict(list)
+    by_elem_pred = defaultdict(list)
+
+    for atoms, df, mf in zip(frames, dft_f, mace_f):
+        atomic_nums = atoms.get_atomic_numbers().astype(int)
+        df_arr = np.asarray(df, dtype=float)  # (n_atoms, 3)
+        mf_arr = np.asarray(mf, dtype=float)  # (n_atoms, 3)
+
+        for z in np.unique(atomic_nums):
+            mask = atomic_nums == z
+            by_elem_ref[int(z)].append(df_arr[mask].ravel())
+            by_elem_pred[int(z)].append(mf_arr[mask].ravel())
+
+    if not by_elem_ref:
+        return
+
+    zs_sorted = sorted(by_elem_ref.keys())
+    cmap = plt.get_cmap("tab10" if len(zs_sorted) <= 10 else "tab20")
+
+    fig, ax = plt.subplots(figsize=(6.5, 6))
+    all_vals = []
+
+    for idx, z in enumerate(zs_sorted):
+        ref_z = np.concatenate(by_elem_ref[z])
+        pred_z = np.concatenate(by_elem_pred[z])
+        all_vals.extend([ref_z.min(), ref_z.max(), pred_z.min(), pred_z.max()])
+
+        rmse_z = np.sqrt(np.mean((pred_z - ref_z) ** 2)) * 1000.0
+        n_pts = len(ref_z) // 3
+        s_size = 12 if n_pts < 2000 else (4 if n_pts < 15000 else 1.5)
+
+        ax.scatter(
+            ref_z,
+            pred_z,
+            s=s_size,
+            alpha=0.45,
+            color=cmap(idx % cmap.N),
+            edgecolors="none",
+            rasterized=True,
+            label=f"{chemical_symbols[z]} (RMSE {rmse_z:.1f} meV/A)",
+        )
+
+    lo, hi = min(all_vals), max(all_vals)
+    ax.plot([lo, hi], [lo, hi], "k--", linewidth=1.2, alpha=0.8, label="Ideal (y = x)")
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("DFT reference force component (eV/A)")
+    ax.set_ylabel("MACE prediction force component (eV/A)")
+    ax.set_title(f"{title_model} - Force Parity by Element")
+    ax.legend(loc="best", fontsize=8.5, markerscale=2.0, framealpha=0.85)
+    fig.tight_layout()
+
+    fname = f"Parity_force_by_element_{tag}.png"
     fig.savefig(os.path.join(outdir, fname), dpi=300)
     plt.close(fig)
 
@@ -382,6 +572,42 @@ def main():
                        "energy_bias_mev_per_atom": float(np.mean(e)),
                        "energy_rmse_mev_per_atom": float(np.sqrt(np.mean(e ** 2))),
                        "force_rmse_mev": float(np.sqrt(np.mean(f ** 2)))}
+
+    # ---- per-element breakdown ----
+    if args.per_element:
+        print("\nComputing per-element force metrics and energy attribution ...")
+        by_element = per_element_errors(frames, dft_e, mace_e_adj, dft_f, mace_f)
+        if by_element:
+            ordered = sorted(by_element.items(), key=lambda kv: kv[1]["atomic_number"])
+            print("Per-element metrics:")
+            for sym, s in ordered:
+                print(
+                    f"  {sym:3s} n_atoms={s['n_atoms']:5d}  "
+                    f"F MAE {s['force_mae_mev_a']:7.1f} meV/A  "
+                    f"RMSE {s['force_rmse_mev_a']:7.1f} meV/A  "
+                    f"R2 {s['force_r2']:.4f}  \n"
+                    f"E attrib {s['energy_attrib_mev_per_atom']:8.2f} meV/atom  "
+                    f"attrib unique {s['energy_attrib_unique']}  "
+                    f"subset E bias {s['subset_energy_bias_mev_per_atom']:+8.2f} meV/atom  "
+                    f"subset E RMSE {s['subset_energy_rmse_mev_per_atom']:7.2f} meV/atom \n"
+                )
+
+            rows_elem = [{"symbol": sym, **s} for sym, s in ordered]
+            out_path = os.path.join(args.outdir, f"per_element_errors_{tag}.csv")
+            with open(out_path, "w", newline="") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(rows_elem[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows_elem)
+            print(f"Per-element metrics written to {out_path}")
+            title_model = "Foundation" if args.is_foundation else "Fine-tuned"
+            if args.is_foundation or args.align:
+                title_model += " (offset removed)"
+            per_element_force_boxplot(frames, dft_f, mace_f, title_model, args.outdir, tag,
+                              force_threshold=args.force_threshold)
+            per_element_force_parity(frames, dft_f, mace_f, title_model, args.outdir, tag)
+            print(f"Per-element force boxplot and parity plot written to {args.outdir}")
+        else:
+            print("No per-element metrics computed (no atoms in the test set?)")
 
     # ---- plots ----
     color = "#ff7f0e" if args.is_foundation else "#1f77b4"
