@@ -29,6 +29,14 @@
 #   training_summary_{timestamp}.log        high-level progress log
 #   training_errors_{timestamp}.log         errors only
 # =============================================================================
+# DERIVED PATHS — do not edit
+# =============================================================================
+
+timestamp=$(date +%Y%m%d_%H%M)
+SUMMARY_LOG="training_summary_${timestamp}.log"
+ERROR_LOG="training_errors_${timestamp}.log"
+
+# =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
 
@@ -112,6 +120,14 @@ if [[ -z "$ROUND" ]]; then
     exit 1
 fi
 
+# Set up derived paths and filenames based on the round number and timestamp
+MODEL_NAME="mace_V${ROUND}_active_learning"
+SWA_MODEL="${MODEL_NAME}_stagetwo.model"
+FINAL_MODEL="${MODEL_NAME}_final.model"
+TRAIN_LOG="train_V${ROUND}_${timestamp}.log"
+EVAL_OUTPUT="results/results_V${ROUND}_${timestamp}.xyz"
+PLOT_PREFIX="plot_V${ROUND}_${timestamp}"
+
 # 3. Dynamic Foundation Model Selection
 # Logic: If Round 1, use base mace-mp. If Round > 1, use 'final.model' from Round-1
 if [[ -z "$FOUNDATION" ]]; then
@@ -147,10 +163,12 @@ fi
 EVAL_CONFIGS="${EVAL_CONFIGS}"
 
 # Training hyperparameters
+DISTRIBUTED="${DISTRIBUTED:-True}"  # Set to False for single-GPU training
+NUM_GPUS="${NUM_GPUS:-2}"
 LOSS="${LOSS}"
 VALIDATION_FRACTION="${VALIDATION_FRACTION:-0.1}"
 BATCH_SIZE="${BATCH_SIZE:-4}"
-LR="${LR:-0.0005}"
+LR="${LR:-0.0001}"
 MAX_EPOCHS="${MAX_EPOCHS:-150}"
 SWA_START="${SWA_START:-100}"
 PATIENCE="${PATIENCE:-30}"
@@ -159,12 +177,12 @@ NUM_SAMPLES_PT="${NUM_SAMPLES_PT:-1000}"   # Materials Project frames to mix in 
 FLOAT_TYPE="${FLOAT_TYPE:-float64}"
 
 # Weights
-FORCES_WEIGHT="${FORCES_WEIGHT:-100}"
+FORCES_WEIGHT="${FORCES_WEIGHT:-1000}"
 ENERGY_WEIGHT="${ENERGY_WEIGHT:-1}"
 STRESS_WEIGHT="${STRESS_WEIGHT:-1}"
 # SWA weights
 SWA="${SWA:-False}"
-SWA_LR="${SWA_LR:-0.0005}"
+SWA_LR="${SWA_LR:-0.00005}"
 FORCES_SWA="${FORCES_SWA:-1000}"
 ENERGY_SWA="${ENERGY_SWA:-10}"
 STRESS_SWA="${STRESS_SWA:-10}"
@@ -209,20 +227,6 @@ echo
 
 # Path to parity plot script
 PARITY_SCRIPT="${MACE_PATH}/analysis/plot_parity.py"
-
-# =============================================================================
-# DERIVED PATHS — do not edit
-# =============================================================================
-
-timestamp=$(date +%Y%m%d_%H%M)
-MODEL_NAME="mace_V${ROUND}_active_learning"
-SWA_MODEL="${MODEL_NAME}_stagetwo.model"
-FINAL_MODEL="${MODEL_NAME}_final.model"
-TRAIN_LOG="train_V${ROUND}_${timestamp}.log"
-SUMMARY_LOG="training_summary_${timestamp}.log"
-ERROR_LOG="training_errors_${timestamp}.log"
-EVAL_OUTPUT="results/results_V${ROUND}_${timestamp}.xyz"
-PLOT_PREFIX="plot_V${ROUND}_${timestamp}"
 
 # =============================================================================
 # STEP 1 — Pre-flight checks
@@ -330,33 +334,71 @@ else
       --test_file="$EVAL_CONFIGS" )
 fi
 
-mace_run_train \
-    --name="$MODEL_NAME" \
-    "${HEADS_ARGUMENTS[@]}" \
-    --foundation_model="$FOUNDATION" \
-    --default_dtype="$FLOAT_TYPE" \
-    --config_type_weights "$CONFIG_TYPE_WEIGHTS" \
-    --atomic_numbers="$ATOMIC_NUMBERS" \
-    --model="MACE" \
-    --loss="$LOSS" \
-    --forces_weight="$FORCES_WEIGHT" \
-    --energy_weight="$ENERGY_WEIGHT" \
-    --stress_weight="$STRESS_WEIGHT" \
-    --r_max="$R_MAX" \
-    --batch_size="$BATCH_SIZE" \
-    --valid_batch_size="$BATCH_SIZE" \
-    --lr="$LR" \
-    --scheduler="ReduceLROnPlateau" \
-    --max_num_epochs="$MAX_EPOCHS" \
-    --patience="$PATIENCE" \
-    "${STAGE_TWO_FLAGS[@]}" \
-    --multiheads_finetuning=True \
-    --ema \
-    --ema_decay=0.99 \
-    --pin_memory=True \
-    --device=cuda \
-    --seed 421 \
-    "${RESTART_FLAG[@]}" 2>&1 | tee -a "$TRAIN_LOG"
+# Locate run_train.py dynamically via Python
+#RUN_TRAIN_SCRIPT=$(python3 -c "import mace.cli.run_train as rt; print(rt.__file__)")
+if [[ "${DISTRIBUTED,,}" == "true" ]]; then
+    log_info "Launching distributed training across ${NUM_GPUS} GPUs..."
+    
+    torchrun --standalone --nnodes=1 --nproc_per_node="${NUM_GPUS}" \
+        "$(which mace_run_train)" \
+        --distributed \
+        --name="$MODEL_NAME" \
+        "${HEADS_ARGUMENTS[@]}" \
+        --foundation_model="$FOUNDATION" \
+        --default_dtype="$FLOAT_TYPE" \
+        --config_type_weights "$CONFIG_TYPE_WEIGHTS" \
+        --atomic_numbers="$ATOMIC_NUMBERS" \
+        --model="MACE" \
+        --loss="$LOSS" \
+        --forces_weight="$FORCES_WEIGHT" \
+        --energy_weight="$ENERGY_WEIGHT" \
+        --stress_weight="$STRESS_WEIGHT" \
+        --r_max="$R_MAX" \
+        --batch_size="$BATCH_SIZE" \
+        --valid_batch_size="$BATCH_SIZE" \
+        --lr="$LR" \
+        --scheduler="ReduceLROnPlateau" \
+        --max_num_epochs="$MAX_EPOCHS" \
+        --patience="$PATIENCE" \
+        "${STAGE_TWO_FLAGS[@]}" \
+        --multiheads_finetuning=True \
+        --ema \
+        --ema_decay=0.99 \
+        --pin_memory=True \
+        --device=cuda \
+        --seed 421 \
+        "${RESTART_FLAG[@]}" 2>&1 | tee -a "$TRAIN_LOG"
+else
+    log_info "Launching single-GPU training..."
+
+    mace_run_train \
+        --name="$MODEL_NAME" \
+        "${HEADS_ARGUMENTS[@]}" \
+        --foundation_model="$FOUNDATION" \
+        --default_dtype="$FLOAT_TYPE" \
+        --config_type_weights "$CONFIG_TYPE_WEIGHTS" \
+        --atomic_numbers="$ATOMIC_NUMBERS" \
+        --model="MACE" \
+        --loss="$LOSS" \
+        --forces_weight="$FORCES_WEIGHT" \
+        --energy_weight="$ENERGY_WEIGHT" \
+        --stress_weight="$STRESS_WEIGHT" \
+        --r_max="$R_MAX" \
+        --batch_size="$BATCH_SIZE" \
+        --valid_batch_size="$BATCH_SIZE" \
+        --lr="$LR" \
+        --scheduler="ReduceLROnPlateau" \
+        --max_num_epochs="$MAX_EPOCHS" \
+        --patience="$PATIENCE" \
+        "${STAGE_TWO_FLAGS[@]}" \
+        --multiheads_finetuning=True \
+        --ema \
+        --ema_decay=0.99 \
+        --pin_memory=True \
+        --device=cuda \
+        --seed 421 \
+        "${RESTART_FLAG[@]}" 2>&1 | tee -a "$TRAIN_LOG"
+fi
 
 train_exit=${PIPESTATUS[0]}
 
@@ -418,9 +460,12 @@ else
 
     eval_exit=${PIPESTATUS[0]}
 
-    python analysis/eval_mace_results.py --xyz "$EVAL_OUTPUT" --out_dir results/
-    python analysis/per_frame_error.py --data "$TRAINING_PATH" --model "$FINAL_MODEL" --out results/
+    #python analysis/eval_mace_results.py --xyz "$EVAL_OUTPUT" --out_dir results/
+    #python analysis/per_frame_error.py --data "$TRAINING_PATH" --model "$FINAL_MODEL" --out results/
+    python analysis/analyse_eval_outputs.py --test_xyz "$EVAL_CONFIGS" \
+        --model "$FINAL_MODEL" --out_dir results/ --per_element \
     
+
     if [[ $eval_exit -ne 0 ]]; then
         log_error "EVAL" "mace_eval_configs" \
             "Evaluation failed (exit $eval_exit). Parity plots will be skipped."

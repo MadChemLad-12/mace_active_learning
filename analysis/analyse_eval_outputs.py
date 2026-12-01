@@ -61,7 +61,7 @@ def parse_args():
     p.add_argument("--head", type=str, default=None, help="Head name for multihead models (e.g. Default)")
     p.add_argument("--device", type=str, default="cuda")
     p.add_argument("--default_dtype", type=str, default="float64")
-    p.add_argument("--batch_size", type=int, default=2)
+    p.add_argument("--batch_size", type=int, default=4)
     p.add_argument("--info_prefix", type=str, default="MACE_", help="Prefix of predicted keys in the eval file")
     p.add_argument("--ref_energy_key", type=str, default="REF_energy")
     p.add_argument("--ref_forces_key", type=str, default="REF_forces")
